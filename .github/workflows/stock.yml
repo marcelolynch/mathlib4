@@ -1,0 +1,62 @@
+name: Stock runner Build benchmark
+on:
+  push:
+    branches: [ci-dev/stock-build-45164]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ matrix.change }}
+    if: github.repository == 'marcelolynch/mathlib4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - change: 47340
+            ref: d06aaa92a46be55eb4d051a8954c2021f064decc
+          - change: 47331
+            ref: cb994cea3ba8d2cab75a71a74dc77d2334d91959
+          - change: 42871
+            ref: 5948a652a19604fdd593b9ab4c2c41b7b85d6df4
+          - change: 45294
+            ref: cf98a029672ad4b742410f1ab27a229d49c0e9af
+    env:
+      LAKE_NO_CACHE: "true"
+      MATHLIB_CACHE_FROM: master
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: leanprover-community/mathlib4
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Prepare parent sources and Lean
+        shell: bash
+        run: |
+          git diff --stat HEAD^ HEAD
+          git restore --source=HEAD^ --worktree -- Mathlib
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/lean" --version
+      - name: Fetch dependencies
+        run: lake env
+      - name: Restore parent cache
+        run: lake exe cache get Mathlib.lean Archive.lean Counterexamples.lean Wanted.lean
+      - name: Apply change and check import roots
+        run: |
+          git restore --source=HEAD --worktree -- Mathlib
+          git diff --exit-code -- Mathlib
+          lake exe mk_all --check
+      - name: Build Mathlib
+        run: scripts/lake-build-with-retry.sh Mathlib
+      - name: Build Archive Counterexamples Wanted
+        run: scripts/lake-build-with-retry.sh Archive Counterexamples Wanted
+      - name: Stage local delta without uploading
+        run: |
+          mkdir -p "$RUNNER_TEMP/staging"
+          lake exe cache --staging-dir="$RUNNER_TEMP/staging" stage
+          find "$RUNNER_TEMP/staging" -name '*.ltar' | wc -l
+          df -h .
+
